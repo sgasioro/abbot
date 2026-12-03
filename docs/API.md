@@ -56,6 +56,9 @@ on them.
   `MCDropoutConstructor`, `DeepKernelConstructor`, `adam`). Experimental: the
   options and defaults will move as people use it. See
   [Neural-network surrogates](#neural-network-surrogates-experimental). New.
+- **Continuous BAX** — `BAXPolicy(propose="continuous", region=, min_spacing=)`,
+  `AlgorithmGoal`, `NearMinimum`, `SearchSpace`, `abbot.search`. Experimental.
+  See [Continuous BAX](#continuous-bax-experimental). New.
 - **GPU** — `Campaign(device=)`, `run_campaign(device=)`, `Campaign.device`,
   `abbot.model.model_device`, and `device=` on `abbot.session.fit_model` and
   `abbot.usability.fit_usability`. See [Fitting on a GPU](#fitting-on-a-gpu). New.
@@ -1280,6 +1283,81 @@ explicitly if you need it pinned.
   value a repeat by the noise it leaves; MeanBAX still moves on once its target
   set is all measured).
 
+## Continuous BAX (experimental)
+
+By default BAX works on a grid: the goal picks designs from a few thousand points,
+and the proposal is the best of them. With `BAXPolicy(..., propose="continuous")`
+neither is limited to a grid:
+
+- **The goal can be an algorithm that runs on a function.** Each posterior sample
+  is a function you can evaluate at any design: an ensemble's members
+  (`abbot.nn`), or pathwise samples of a GP (BoTorch's Matheron paths). An
+  `AlgorithmGoal(fn)` gets one, `fn(f, space)`, and returns the designs it finds,
+  anywhere in the space. A goal that works on a grid still works: it runs on the
+  grid plus every design measured or in flight.
+- **Proposals are searched over the space.** InfoBAX's information gain, and US's
+  uncertainty, are smooth functions of the design once the samples are drawn, so
+  they are maximized by a gradient search from the best ten designs of the grid.
+  MeanBAX, SwitchBAX and PS-BAX propose from the designs the goal returns (by
+  `in_set`).
+
+```python
+from abbot import BAXPolicy, NearMinimum
+
+def cost(Y):  # raw outputs (n, 3) -> n values; log outputs here
+    return torch.exp(-Y[:, 0]) + torch.exp(Y[:, 1]) + torch.exp(Y[:, 2])
+
+def stable(X):  # (n, 2) designs -> n booleans
+    return my_stability_map(X[:, 0].numpy(), X[:, 1].numpy())
+
+policy = BAXPolicy(NearMinimum(cost, rel_tol=0.01), "InfoBAX",
+                   propose="continuous", region=stable)
+```
+
+- **`NearMinimum(cost, rel_tol=0.01)`** is the designs whose `cost` (a function of
+  the raw outputs) is within `rel_tol` of its minimum. On a grid it selects grid
+  designs, as a `FunctionGoal` would. On a function it minimizes the cost from the
+  best `n_starts` of `n_samples` designs and returns the minima within the
+  tolerance, with the drawn designs within it.
+- **Your own algorithm.** `AlgorithmGoal(fn)` with `fn(f, space)`:
+  - `f(X)` takes an `(n, d)` tensor of designs and returns the `(n, m)` outputs of
+    one sample, raw units, columns in `spec.outputs` order. It can be
+    differentiated.
+  - `space` is a `SearchSpace`. `space.sample(n)` draws designs inside it;
+    `space.minimize(g)` minimizes a function of the design from several starts
+    and returns `(X, values)`, best first; `space.contains(X)` checks designs.
+  - Return a `(k, d)` tensor or array of designs. What the goal returns on each
+    sample is what InfoBAX learns about, so return the designs that make up the
+    answer (a set of near-best designs, points along a boundary), not one summary.
+  - With output constraints, designs predicted to break them are dropped from what
+    the goal returns. The algorithm itself sees every design.
+- **`region=`, a known region.** A function of an `(n, d)` tensor of designs
+  returning `n` booleans (a tensor, array or list), True where a design may be
+  run: a stability map, a reachable set, anything cheap to compute. Every
+  proposal, every design the goal returns, and the default starting runs stay
+  inside it, and so do the campaign's random draws (before a model exists, or
+  after a numerical error). It also works with `propose="grid"`, where it filters
+  the grid. The region is a function, so it lives on the policy and isn't saved
+  with the campaign: pass it again when you resume. Starting runs you pass
+  yourself aren't checked against it.
+- **`min_spacing=0.01`.** MeanBAX, SwitchBAX and PS-BAX skip designs within this
+  distance (in the unit box) of one measured or in flight, the continuous version
+  of not proposing a design twice. When everything the goal returns is that close,
+  they fall back as on the grid (MeanBAX and PS-BAX to US, SwitchBAX to InfoBAX).
+  With `requery=True` only designs in flight count. InfoBAX and US have no such
+  rule: near a measured design the information to gain is already small.
+- **What it costs.** A proposal draws the samples and runs the goal on each, as on
+  the grid, then runs ten gradient searches. On a two-input problem with three
+  outputs, an InfoBAX proposal took under a second with a GP and about three
+  seconds with a ten-member ensemble of small networks.
+- **Pathwise samples are an approximation.** Their prior part uses random Fourier
+  features, which are less accurate with many inputs or short lengthscales.
+  Ensembles need no approximation: each member is already a function.
+- **Not yet:** sources; integer or enumerated inputs; samples from the deep-kernel
+  model (MeanBAX works, InfoBAX and PS-BAX refuse); a design library
+  (`candidates=`), which stays on the grid. The grid that grid goals run on, and
+  that the search starts from, is still `n_candidates` Sobol designs drawn once.
+
 ## Failure behavior
 
 - **Misconfiguration fails loud.** A policy that can't serve the spec (e.g.
@@ -1345,12 +1423,15 @@ explicitly if you need it pinned.
 
 Named here so you don't design around their absence as if permanent:
 a feasibility stopping rule, a run-level JSON serializer including the SBI `aux` payload, a
-`TARGET` objective direction, continuous BAX (pathwise / seeded-ascent), the full
+`TARGET` objective direction, the full
 `sbi`-backed benchmark, and a blop backend for Bluesky.
 
 - **Correlated outputs with sources, and with prior means.** One model over
   outputs *and* sources, and a prior mean per output in the correlated model;
   see [Correlated outputs](#correlated-outputs).
+- **More of continuous BAX.** Sources (a search per source level, divided by
+  cost), integer and enumerated inputs, samples from the deep-kernel model, and a
+  fresh grid for each proposal; see [Continuous BAX](#continuous-bax-experimental).
 - **More models in `abbot.nn`: a random forest.** Each tree is one posterior
   sample (a BoTorch `EnsembleModel`), so the BAX strategies would work unchanged;
   InfoBAX would update it by refitting on the data plus the sample's values. Not

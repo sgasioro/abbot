@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Continuous BAX (experimental):** `BAXPolicy(..., propose="continuous")`. Each
+  posterior sample is a function (an ensemble's members, or pathwise samples of a
+  GP), so the goal can be an algorithm that runs on it, `AlgorithmGoal(fn)` with
+  `fn(f, space) -> designs`, and return designs anywhere in the space. InfoBAX and
+  US search the whole space for their proposal; MeanBAX, SwitchBAX and PS-BAX
+  propose from what the goal returns, keeping `min_spacing` from the runs.
+  `NearMinimum(cost, rel_tol=)` is the designs within a tolerance of a cost's
+  minimum, on a grid or a function. `SearchSpace` gives your algorithm draws and a
+  multistart minimizer inside the space.
+- **`BAXPolicy(region=fn)`:** a known region (a stability map, say) that every
+  proposal, starting run and random draw stays inside, on the grid or off it.
+
 ## 0.4.0a1
 
 A pre-release (`pip install abbot==0.4.0a1`, or `pip install --pre abbot`). Runs

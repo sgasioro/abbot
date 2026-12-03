@@ -31,10 +31,12 @@ from abbot.experiment import (
     Verdict,
 )
 from abbot.goal import (
+    AlgorithmGoal,
     BandIntersection,
     FunctionGoal,
     Goal,
     LevelSet,
+    NearMinimum,
     PercentileSet,
     TopK,
     Wishlist,
@@ -74,6 +76,7 @@ from abbot.problem import (
     Source,
     StructuredDomain,
 )
+from abbot.search import SearchSpace
 from abbot.session import (
     Campaign,
     CampaignResult,
@@ -89,6 +92,7 @@ from abbot.supervision import Supervisor
 __version__ = "0.4.0a1"
 
 __all__ = [
+    "AlgorithmGoal",
     "BAXPolicy",
     "BandIntersection",
     "BatchExperiment",
@@ -122,6 +126,7 @@ __all__ = [
     "MultiFidelityGPConstructor",
     "MultiSourceGPConstructor",
     "MultiTaskGPConstructor",
+    "NearMinimum",
     "ObjectiveReducer",
     "ObjectiveSpec",
     "OutputSpec",
@@ -135,6 +140,7 @@ __all__ = [
     "Record",
     "Rescore",
     "ResumeMismatchError",
+    "SearchSpace",
     "SimpleBO",
     "SingleTaskGPConstructor",
     "Source",

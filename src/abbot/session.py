@@ -705,8 +705,9 @@ class Campaign:
             logger.info("Using default model %s.", type(model_constructor).__name__)
         # Guardrail reads the UQ capability off the real constructor, not a string.
         check_uq_pairing(policy, model_constructor)
-        if getattr(policy, "has_fixed_candidates", False):
-            policy.candidate_grid(spec)  # candidates outside the spec's ranges: say so now
+        check_spec = getattr(policy, "check_spec", None)
+        if callable(check_spec):
+            check_spec(spec)  # e.g. candidates outside the spec's ranges: say so now
         self.spec = spec
         self.policy = policy
         self.model_constructor = model_constructor
@@ -1660,8 +1661,24 @@ class Campaign:
     def _random_draw(
         self, n: int, fixed: dict | None = None, within: ProblemSpec | None = None
     ) -> torch.Tensor:
-        # Space-filling, and respects enumerated values + domain constraints.
-        return (within or self.spec).sample_designs(n, fixed=fixed)
+        # Space-filling, and respects enumerated values + domain constraints, and the
+        # policy's region (BAXPolicy(region=...)) if it has one.
+        space = within or self.spec
+        region = getattr(self.policy, "region", None)
+        if region is None:
+            return space.sample_designs(n, fixed=fixed)
+        from abbot.search import region_mask
+
+        kept: list[torch.Tensor] = []
+        for _ in range(50):
+            X = space.sample_designs(max(4 * n, 64), fixed=fixed)
+            kept.append(X[region_mask(region, X)])
+            if sum(len(k) for k in kept) >= n:
+                return torch.cat(kept)[:n]
+        raise ValueError(
+            "no design in reach satisfies the policy's region; check region(X), or the "
+            "travel limits"
+        )
 
     # -- travel limits --
 

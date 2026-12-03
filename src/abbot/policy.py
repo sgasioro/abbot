@@ -842,8 +842,16 @@ class BAXPolicy:
     the designs in flight, so a measured design can be proposed again (repeats of a
     noisy measurement where it matters most). A batch of ``n`` is built
     greedily: each pick is added to the pending designs, which the model is
-    conditioned on at its own mean (kriging believer) before the next pick. Continuous proposal
-    (pathwise / seeded-ascent) is a deferred extension point.
+    conditioned on at its own mean (kriging believer) before the next pick.
+
+    **Continuous** (``propose="continuous"``, experimental, see
+    :mod:`abbot.bax_continuous`): the goal runs on posterior samples as functions,
+    so an :class:`abbot.goal.AlgorithmGoal` can return designs anywhere, and
+    InfoBAX / US search the whole space for their proposal. ``region`` (a function
+    of the designs returning booleans) keeps every proposal, goal design and
+    starting run inside a known region, on the grid too; ``min_spacing`` is how far
+    (in the unit box) MeanBAX / SwitchBAX / PS-BAX keep from designs measured or in
+    flight.
 
     Outputs are read in RAW units before the goal runs (the model is canonical;
     ``output_signs`` is un-applied), matching multibax's unnormalize step.
@@ -891,7 +899,27 @@ class BAXPolicy:
         respect_constraints: bool = True,
         requery: bool = False,
         in_set: InSet | None = None,
+        propose: Literal["grid", "continuous"] = "grid",
+        region: Callable[[torch.Tensor], object] | None = None,
+        min_spacing: float = 0.01,
     ) -> None:
+        if propose not in ("grid", "continuous"):
+            raise ValueError(f"propose must be 'grid' or 'continuous', got {propose!r}")
+        if propose == "continuous" and candidates is not None:
+            raise ValueError(
+                "propose='continuous' searches the whole space; with candidates= (a "
+                "fixed set of designs) use propose='grid'"
+            )
+        from abbot.bax_continuous import is_algorithm
+
+        if propose == "grid" and is_algorithm(goal) and not hasattr(goal, "identify_subspace"):
+            raise ValueError(
+                f"{type(goal).__name__} runs on a function, not a grid: pass "
+                "propose='continuous'"
+            )
+        self.propose = propose
+        self.region = region
+        self.min_spacing = min_spacing
         if strategy not in _BAX_UQ:
             raise ValueError(f"strategy must be one of {list(_BAX_UQ)}, got {strategy!r}")
         if not (in_set is None or callable(in_set) or in_set in _IN_SET):
@@ -958,6 +986,7 @@ class BAXPolicy:
         if self._grid is None and self._candidates is not None:
             self._grid = self._at_target(spec, self._candidates)
             _check_in_bounds(spec, self._grid)
+            self._grid = self._in_region(self._grid)
         if self._grid is None:
             from torch.quasirandom import SobolEngine
 
@@ -977,8 +1006,33 @@ class BAXPolicy:
                 for idx, coef, rhs in cons:
                     keep &= (grid[:, idx] * coef).sum(dim=-1) >= rhs
                 grid = grid[keep]
-            self._grid = grid
+            self._grid = self._in_region(grid)
         return self._grid
+
+    def _in_region(self, grid: torch.Tensor) -> torch.Tensor:
+        """The rows of ``grid`` the ``region`` allows (all of them without one)."""
+        if self.region is None:
+            return grid
+        from abbot.search import region_mask
+
+        ok = region_mask(self.region, grid)
+        if not ok.any():
+            raise ValueError(
+                "region(X) is False for every candidate design; check that it returns "
+                "True somewhere inside the spec's ranges"
+            )
+        return grid[ok]
+
+    def check_spec(self, spec: ProblemSpec) -> None:
+        """Refuse a spec this policy can't propose for, before the first run:
+        candidates outside its ranges, or (continuous) sources or non-continuous
+        inputs."""
+        if self.has_fixed_candidates or self.region is not None:
+            self.candidate_grid(spec)
+        if self.propose == "continuous":
+            from abbot import bax_continuous
+
+            bax_continuous.check(self, spec)
 
     @property
     def has_fixed_candidates(self) -> bool:
@@ -987,12 +1041,13 @@ class BAXPolicy:
         return self._candidates is not None
 
     def initial_designs(self, spec: ProblemSpec, n: int | None = None, *, seed: int = 0):
-        """Starting designs for a campaign on a fixed candidate set: ``n`` spread
-        out over the candidates (farthest-point selection in the unit box, from a
-        random start), so every starting run is a design you can measure. ``n``
-        defaults to the size of :func:`abbot.session.default_initial_designs`.
-        ``None`` without fixed candidates (the campaign uses its usual seeds)."""
-        if not self.has_fixed_candidates:
+        """Starting designs for a campaign on a fixed candidate set, or with a
+        ``region``: ``n`` spread out over the candidates (farthest-point selection in
+        the unit box, from a random start), so every starting run is a design you
+        can measure. ``n`` defaults to the size of
+        :func:`abbot.session.default_initial_designs`. ``None`` otherwise (the
+        campaign uses its usual seeds)."""
+        if not self.has_fixed_candidates and self.region is None:
             return None
         grid = self.candidate_grid(spec)
         if n is None:
@@ -1156,6 +1211,13 @@ class BAXPolicy:
         within: ProblemSpec | None = None,
         usability=None,
     ) -> torch.Tensor:
+        if self.propose == "continuous":
+            from abbot import bax_continuous
+
+            return bax_continuous.suggest(
+                self, history, spec, model, n, pending=pending, fixed=fixed,
+                within=within, usability=usability,
+            )
         device = model_device(model)
         grid = self._proposals_on(spec, device)
         self.last_warning = None
@@ -1369,6 +1431,11 @@ class BAXPolicy:
         that satisfy them, and with bad-region runs on only the rows likely usable;
         its indices are mapped back to ``Y``'s rows."""
         goal = self._goal_for(spec)
+        if not hasattr(goal, "identify_subspace"):
+            raise TypeError(
+                f"{type(goal).__name__} runs on a function, so it can't select from "
+                "a grid of values"
+            )
         keep = torch.ones(len(Y), dtype=torch.bool, device=Y.device)
         if self._usable is not None and len(self._usable) == len(Y):
             keep &= self._usable.to(Y.device)  # likely bad regions are out of the goal too
