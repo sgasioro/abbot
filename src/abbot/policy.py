@@ -1433,8 +1433,9 @@ class BAXPolicy:
         goal = self._goal_for(spec)
         if not hasattr(goal, "identify_subspace"):
             raise TypeError(
-                f"{type(goal).__name__} runs on a function, so it can't select from "
-                "a grid of values"
+                f"{type(goal).__name__} has no identify_subspace, so it can't select "
+                "from a grid of values (pass propose='continuous' if it runs on a "
+                "function)"
             )
         keep = torch.ones(len(Y), dtype=torch.bool, device=Y.device)
         if self._usable is not None and len(self._usable) == len(Y):

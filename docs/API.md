@@ -1346,6 +1346,11 @@ policy = BAXPolicy(NearMinimum(cost, rel_tol=0.01), "InfoBAX",
   they fall back as on the grid (MeanBAX and PS-BAX to US, SwitchBAX to InfoBAX).
   With `requery=True` only designs in flight count. InfoBAX and US have no such
   rule: near a measured design the information to gain is already small.
+  The right value depends on the problem: roughly how close two settings can be
+  before they're the same experiment, given how precisely you can set the inputs
+  and how noisy the measurements are. It's one distance across all inputs, each
+  scaled by its range, so 0.01 is 1% of every input's range (in one dimension;
+  the distance combines all of them).
 - **What it costs.** A proposal draws the samples and runs the goal on each, as on
   the grid, then runs ten gradient searches. On a two-input problem with three
   outputs, an InfoBAX proposal took under a second with a GP and about three

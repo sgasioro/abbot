@@ -230,6 +230,17 @@ def test_an_algorithm_goal_needs_continuous_proposals():
         BAXPolicy(LevelSet(0.0), "MeanBAX", propose="anywhere")
 
 
+def test_a_goal_without_identify_subspace_says_so():
+    class NoMethod:  # neither a grid goal nor an algorithm
+        pass
+
+    spec = _spec()
+    h = _history(spec)
+    policy = BAXPolicy(NoMethod(), "MeanBAX", n_candidates=64)
+    with pytest.raises(TypeError, match="NoMethod has no identify_subspace"):
+        policy.suggest(h, spec, _model(spec, h))
+
+
 # -- the policy ---------------------------------------------------------------------------
 
 

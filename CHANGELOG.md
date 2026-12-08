@@ -13,6 +13,9 @@
   multistart minimizer inside the space.
 - **`BAXPolicy(region=fn)`:** a known region (a stability map, say) that every
   proposal, starting run and random draw stays inside, on the grid or off it.
+- **A goal with no `identify_subspace` stops the campaign with a clear `TypeError`**
+  at the first BAX proposal. It used to fail with an `AttributeError`, which the
+  campaign treated as a runtime fault and answered with a random design.
 
 ## 0.4.0a1
 
