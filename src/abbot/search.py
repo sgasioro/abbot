@@ -17,6 +17,7 @@ can be anywhere in the space, not only on a grid.
 from __future__ import annotations
 
 import logging
+import warnings
 from collections.abc import Callable
 
 import numpy as np
@@ -196,16 +197,27 @@ class SearchSpace:
 
         # One search per start: searched jointly (one L-BFGS over the sum), a start
         # whose line search fails stops them all where they began.
+        # A search that stops early (scipy's "ABNORMAL" line search) is harmless:
+        # its end is kept only if it's better than its start, below.
+        from botorch.exceptions.warnings import OptimizationWarning
+
         ends = []
         for u0 in U0:
             try:
-                U, _ = gen_candidates_scipy(
-                    u0.reshape(1, 1, -1),
-                    neg,
-                    lower_bounds=lower,
-                    upper_bounds=upper,
-                    inequality_constraints=self._unit_constraints(),
-                )
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always", OptimizationWarning)
+                    U, _ = gen_candidates_scipy(
+                        u0.reshape(1, 1, -1),
+                        neg,
+                        lower_bounds=lower,
+                        upper_bounds=upper,
+                        inequality_constraints=self._unit_constraints(),
+                    )
+                for w in caught:
+                    if issubclass(w.category, OptimizationWarning):
+                        logger.debug("SearchSpace.minimize: %s", w.message)
+                    else:
+                        warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
                 ends.append(U.detach().reshape(self.dim))
             except Exception as exc:  # noqa: BLE001 - e.g. fn isn't differentiable
                 logger.info("SearchSpace.minimize: no gradient search (%s); using the start.", exc)
