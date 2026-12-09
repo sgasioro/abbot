@@ -961,13 +961,20 @@ def allowed(X):                     # (N, 2) designs -> (N,) True where a design
 """),
     md("""
 `region=allowed` keeps every proposal, every design the goal returns and the
-starting runs inside the allowed part. With an ensemble, SwitchBAX is the
+starting runs inside the allowed part. `min_spacing` (0.01 is the default) is how
+close a proposal may come to a design already run, as a fraction of each input's
+range; set it to about the resolution of your settings. With an ensemble, SwitchBAX is the
 strategy to start with: on its own, InfoBAX tends to chase the members'
 disagreement far from the data.
 """),
     code("""
 torch.manual_seed(0)
-policy = BAXPolicy(NearMinimum(value, rel_tol=0.01), "SwitchBAX", propose="continuous", region=allowed)
+policy = BAXPolicy(
+    NearMinimum(value, rel_tol=0.01), "SwitchBAX",
+    propose="continuous",
+    region=allowed,
+    min_spacing=0.01,   # don't propose within 1% of an input's range of a design already run
+)
 model = NetEnsembleConstructor(make_net, bounds=cont_spec.bounds_tensor())
 cont = Campaign(cont_spec, policy, model)
 for _ in range(20):
@@ -1014,9 +1021,6 @@ one summary point: that set is what the policy learns about.
 
 Not yet supported with `propose="continuous"`: inputs that aren't continuous,
 sources, and the deep kernel's samples (use an ensemble, MC dropout or a GP).
-`min_spacing` (default 0.01, as a fraction of each input's range) is how close
-MeanBAX, SwitchBAX and PS-BAX may propose to a design already run; set it to
-about the resolution of your settings.
 """),
     md("""
 ### Which policies

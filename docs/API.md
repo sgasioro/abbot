@@ -1311,7 +1311,7 @@ def allowed(X):  # (n, 2) designs -> n booleans, True where a design may be run
     return X[:, 0] + X[:, 1] <= 1.2
 
 policy = BAXPolicy(NearMinimum(value, rel_tol=0.01), "SwitchBAX",
-                   propose="continuous", region=allowed)
+                   propose="continuous", region=allowed, min_spacing=0.01)
 ```
 
 - **`NearMinimum(value, rel_tol=0.01)`** is the designs whose `value` (a function
