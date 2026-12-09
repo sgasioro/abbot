@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.0a2
+
+A pre-release (`pip install abbot==0.4.0a2`, or `pip install --pre abbot`). BAX
+no longer has to work on a grid: continuous BAX (experimental) runs your
+algorithm on posterior samples as functions and proposes designs anywhere in the
+space, inside a known region if you give one. No breaking changes.
 
 - **Continuous BAX (experimental):** `BAXPolicy(..., propose="continuous")`. Each
   posterior sample is a function (an ensemble's members, or pathwise samples of a
