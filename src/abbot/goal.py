@@ -236,6 +236,82 @@ class TopK:
         return torch.topk(col, k, largest=self.largest).indices.tolist()
 
 
+class AlgorithmGoal:
+    """Your own algorithm as a goal (continuous BAX, experimental).
+
+    Write ``fn(f, space)`` as if ``f`` were your experiment: ``f(X)`` returns the
+    outputs at designs ``X`` (``(n, d)`` in, ``(n, m)`` out, raw units, columns in
+    ``spec.outputs`` order). ``fn`` returns the designs your algorithm finds, a
+    ``(k, d)`` tensor or array. abbot calls ``fn`` once per posterior sample, with
+    that sample as ``f``.
+
+    ``space`` (a :class:`abbot.search.SearchSpace`) helps you stay in bounds:
+    ``space.sample(n)`` draws designs and ``space.minimize(g)`` minimizes a function
+    of the design, both inside the spec's ranges and the policy's ``region``.
+
+    Use it with ``BAXPolicy(..., propose="continuous")``. For example, the designs
+    within 1% of the lowest ``value`` (what :class:`NearMinimum` does)::
+
+        def near_best(f, space):
+            X, v = space.minimize(lambda X: value(f(X)))
+            return X[v <= v[0] + 0.01 * v[0].abs()]
+    """
+
+    def __init__(self, fn) -> None:
+        self.fn = fn
+
+    def execute(self, f, space) -> torch.Tensor:
+        X = torch.as_tensor(self.fn(f, space), dtype=torch.double)
+        return X.reshape(-1, space.dim)
+
+
+class NearMinimum:
+    """The designs whose ``value`` is within ``rel_tol`` of its minimum.
+
+    ``value`` maps raw outputs ``(n, m)`` (columns in ``spec.outputs`` order) to
+    ``n`` numbers. On a grid it selects the grid designs with ``value <= min +
+    rel_tol * |min|``. With ``propose="continuous"`` it minimizes ``value`` on each
+    posterior sample from the ``n_starts`` best of ``n_samples`` designs and returns
+    the local minima within the tolerance, with the drawn designs within it.
+    """
+
+    def __init__(
+        self, value, rel_tol: float = 0.01, *, n_starts: int = 10, n_samples: int = 1000
+    ) -> None:
+        if rel_tol < 0:
+            raise ValueError(f"rel_tol must be >= 0, got {rel_tol}")
+        self.value = value
+        self.rel_tol = rel_tol
+        self.n_starts = n_starts
+        self.n_samples = n_samples
+
+    def _within(self, c: torch.Tensor, best: torch.Tensor) -> torch.Tensor:
+        return c <= best + self.rel_tol * best.abs()
+
+    def _value(self, Y: torch.Tensor) -> torch.Tensor:
+        return torch.as_tensor(self.value(Y)).reshape(-1)
+
+    def identify_subspace(
+        self, f: torch.Tensor, X: torch.Tensor | None = None
+    ) -> list[int]:
+        c = self._value(f.reshape(f.shape[0], -1)).nan_to_num(float("inf"))
+        if not len(c) or not torch.isfinite(c.min()):
+            return []
+        return self._within(c, c.min()).nonzero(as_tuple=True)[0].tolist()
+
+    def execute(self, f, space) -> torch.Tensor:
+        drawn = space.sample(self.n_samples, seed=0)  # the same draw for every sample
+        with torch.no_grad():
+            c_drawn = self._value(f(drawn)).double().nan_to_num(float("inf"))
+        X, c = space.minimize(
+            lambda X: self._value(f(X)), starts=drawn, n_starts=self.n_starts
+        )
+        best = torch.minimum(c.min(), c_drawn.min())
+        if not torch.isfinite(best):
+            return X[:0]
+        return torch.cat([X[self._within(c, best)], drawn[self._within(c_drawn, best)]])
+
+
 def _band_indices(f: torch.Tensor, bounds: list[tuple[float, float]]) -> list[int]:
     """Rows of ``f`` inside ``[lo, hi]`` on every listed output dimension."""
     f = f.reshape(f.shape[0], -1)

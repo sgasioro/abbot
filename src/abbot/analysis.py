@@ -240,6 +240,16 @@ def bax_target_region(
     ``goal.identify_subspace`` so no BAX internals leak to the caller.
     """
     grid = policy.candidate_grid(spec)
+    from abbot.bax_continuous import is_algorithm
+
+    goal = policy._goal_for(spec)
+    if is_algorithm(goal) and not hasattr(goal, "identify_subspace"):
+        # An algorithm on the posterior mean: how many designs it returns.
+        from abbot.search import SearchSpace, mean_function
+
+        f = mean_function(model)
+        X = goal.execute(lambda X: spec.to_raw(f(X)), SearchSpace(spec, policy.region))
+        return {"identified": len(X), "grid_size": int(grid.shape[0])}
     mean, _ = _posterior_raw(model, grid, spec)
     out = {
         "identified": len(policy._identify(spec, mean, grid)),

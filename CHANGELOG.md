@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0a2
+
+A pre-release (`pip install abbot==0.4.0a2`, or `pip install --pre abbot`). BAX
+no longer has to work on a grid: continuous BAX (experimental) runs your
+algorithm on posterior samples as functions and proposes designs anywhere in the
+space, inside a known region if you give one. No breaking changes.
+
+- **Continuous BAX (experimental):** `BAXPolicy(..., propose="continuous")`. Each
+  posterior sample is a function (an ensemble's members, or pathwise samples of a
+  GP), so the goal can be an algorithm that runs on it, `AlgorithmGoal(fn)` with
+  `fn(f, space) -> designs`, and return designs anywhere in the space. InfoBAX and
+  US search the whole space for their proposal; MeanBAX, SwitchBAX and PS-BAX
+  propose from what the goal returns, keeping `min_spacing` from the runs.
+  `NearMinimum(value, rel_tol=)` is the designs within a tolerance of the minimum
+  of a function of the outputs, on a grid or a function. `SearchSpace` gives your
+  algorithm draws and a multistart minimizer inside the space.
+- **`BAXPolicy(region=fn)`:** a known region (a stability map, say) that every
+  proposal, starting run and random draw stays inside, on the grid or off it.
+- **A goal with no `identify_subspace` stops the campaign with a clear `TypeError`**
+  at the first BAX proposal. It used to fail with an `AttributeError`, which the
+  campaign treated as a runtime fault and answered with a random design.
+
 ## 0.4.0a1
 
 A pre-release (`pip install abbot==0.4.0a1`, or `pip install --pre abbot`). Runs

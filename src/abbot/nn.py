@@ -186,6 +186,19 @@ class _NetSamplesModel(EnsembleModel):
             values = torch.stack([_with_mask(net, seed, X) for seed in self.seeds], dim=-3)
         return values * self.y_std + self.y_mean
 
+    def sample_function(self, i: int):
+        """Sample ``i`` (member ``i``, or dropout mask ``i``) as a function
+        ``(n, d) -> (n, m)`` in output units (continuous BAX runs its algorithm on it)."""
+
+        def f(X: torch.Tensor) -> torch.Tensor:
+            if self.seeds is None:
+                out = self.nets[i](X)
+            else:
+                out = _with_mask(self.nets[0], self.seeds[i], X)
+            return out * self.y_std + self.y_mean
+
+        return f
+
     def observation_noise_variance(self, X: torch.Tensor) -> torch.Tensor:
         """Measurement-noise variance ``(N, m)`` in output units at designs ``X``."""
         noise = self.noise * self.y_std**2

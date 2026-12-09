@@ -923,6 +923,106 @@ for fit in found["GP (the default)"].check().fits:
 print(found["GP (the default)"].check())
 """),
     md("""
+### Designs anywhere, not just on a grid (continuous BAX, experimental)
+So far the goal has picked from a grid of candidates. With `propose="continuous"`
+the designs can land anywhere: each ensemble member is a function, the goal runs
+on it directly, and proposals are searched over the whole space.
+
+The example: two outputs, a `value` that combines them, and the goal "every
+design within 1% of the lowest value". Only part of the space may be run
+(`allowed`).
+"""),
+    code("""
+from abbot import NearMinimum, SearchSpace
+
+cont_spec = ProblemSpec(
+    domain=[
+        ContinuousDomain(name="x1", lower=0.0, upper=1.0),
+        ContinuousDomain(name="x2", lower=0.0, upper=1.0),
+    ],
+    outputs=[OutputSpec(name="y1", direction="OBSERVE"), OutputSpec(name="y2", direction="OBSERVE")],
+)
+
+def outputs(X):                     # stands in for your experiment
+    x1, x2 = X[:, 0], X[:, 1]
+    return torch.stack([(x1 - 0.6) ** 2 + 0.3 * x2, (x2 - 0.4) ** 2 + 0.1 * torch.sin(5 * x1)], -1)
+
+class Simulation:
+    @staticmethod
+    def run(design):
+        X = torch.tensor([[design["x1"], design["x2"]]], dtype=torch.double)
+        return outputs(X)[0].tolist()
+
+def value(Y):                       # (N, 2) outputs -> (N,)
+    return Y[:, 0] + Y[:, 1]
+
+def allowed(X):                     # (N, 2) designs -> (N,) True where a design may be run
+    return X[:, 0] + X[:, 1] <= 1.2
+"""),
+    md("""
+`region=allowed` keeps every proposal, every design the goal returns and the
+starting runs inside the allowed part. `min_spacing` (0.01 is the default) is how
+close a proposal may come to a design already run, as a fraction of each input's
+range; set it to about the resolution of your settings. With an ensemble, SwitchBAX is the
+strategy to start with: on its own, InfoBAX tends to chase the members'
+disagreement far from the data.
+"""),
+    code("""
+torch.manual_seed(0)
+policy = BAXPolicy(
+    NearMinimum(value, rel_tol=0.01), "SwitchBAX",
+    propose="continuous",
+    region=allowed,
+    min_spacing=0.01,   # don't propose within 1% of an input's range of a design already run
+)
+model = NetEnsembleConstructor(make_net, bounds=cont_spec.bounds_tensor())
+cont = Campaign(cont_spec, policy, model)
+for _ in range(20):
+    cont.step(Simulation)
+runs = cont.history.designs.double()
+print(len(runs), "runs, all allowed:", bool(allowed(runs).all()))
+"""),
+    md("""
+**The recommendation.** Minimize the predicted value over the space, rather than
+taking the best grid point. `SearchSpace` is the space with the region: it draws
+designs inside it (`sample`) and minimizes a function from several starts
+(`minimize`), keeping the result inside.
+"""),
+    code("""
+space = SearchSpace(cont_spec, region=allowed)
+fitted = cont.current_model()
+
+def predicted_value(X):
+    return value(cont_spec.to_raw(fitted.posterior(X).mean.reshape(len(X), -1)))
+
+X, values = space.minimize(predicted_value)
+print("recommended:", [round(v, 3) for v in X[0].tolist()], f"predicted value {float(values[0]):.3f}")
+"""),
+    md("""
+**Your own algorithm.** Write it as a function `fn(f, space)`, as if `f` were
+your experiment: `f(X)` gives the outputs at designs `X`, and `fn` returns the
+designs your algorithm finds. Wrap it in `AlgorithmGoal`, and abbot runs it on
+each posterior sample in turn, passing that sample as `f`. `space` helps you stay
+in bounds: `space.minimize(g)` and `space.sample(n)` stay inside the ranges and
+the region.
+
+```python
+from abbot import AlgorithmGoal
+
+def near_best(f, space):
+    X, v = space.minimize(lambda X: value(f(X)))     # the lowest value, from several starts
+    return X[v <= v[0] + 0.01 * v[0].abs()]          # every start that ended within 1%
+
+policy = BAXPolicy(AlgorithmGoal(near_best), "SwitchBAX", propose="continuous", region=allowed)
+```
+
+Return the whole answer (every near-best design, points along a boundary), not
+one summary point: that set is what the policy learns about.
+
+Not yet supported with `propose="continuous"`: inputs that aren't continuous,
+sources, and the deep kernel's samples (use an ensemble, MC dropout or a GP).
+"""),
+    md("""
 ### Which policies
 - **MeanBAX, PS-BAX, SwitchBAX, InfoBAX** use the ensemble's and dropout's samples
   directly.
