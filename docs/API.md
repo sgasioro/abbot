@@ -1304,14 +1304,14 @@ neither is limited to a grid:
 ```python
 from abbot import BAXPolicy, NearMinimum
 
-def cost(Y):  # raw outputs (n, 3) -> n values; log outputs here
-    return torch.exp(-Y[:, 0]) + torch.exp(Y[:, 1]) + torch.exp(Y[:, 2])
+def cost(Y):  # raw outputs (n, 2) -> n values
+    return Y[:, 0] + Y[:, 1]
 
-def stable(X):  # (n, 2) designs -> n booleans
-    return my_stability_map(X[:, 0].numpy(), X[:, 1].numpy())
+def allowed(X):  # (n, 2) designs -> n booleans, True where a design may be run
+    return X[:, 0] + X[:, 1] <= 1.2
 
-policy = BAXPolicy(NearMinimum(cost, rel_tol=0.01), "InfoBAX",
-                   propose="continuous", region=stable)
+policy = BAXPolicy(NearMinimum(cost, rel_tol=0.01), "SwitchBAX",
+                   propose="continuous", region=allowed)
 ```
 
 - **`NearMinimum(cost, rel_tol=0.01)`** is the designs whose `cost` (a function of

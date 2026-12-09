@@ -924,98 +924,77 @@ print(found["GP (the default)"].check())
 """),
     md("""
 ### Designs anywhere, not just on a grid (continuous BAX, experimental)
-So far the goal has picked from a grid of candidates. When the best designs can
-fall between grid points, `propose="continuous"` lets them land anywhere: each
-ensemble member is a function, the goal runs on it directly, and proposals are
-searched over the whole space.
+So far the goal has picked from a grid of candidates. With `propose="continuous"`
+the designs can land anywhere: each ensemble member is a function, the goal runs
+on it directly, and proposals are searched over the whole space.
 
-Here: two settings on very different scales, three measured outputs, and we want
-the designs that nearly minimize a cost of them. Only a curved band of settings is
-safe to run, and we know which (`stable`).
+The example: two outputs, a cost that combines them, and the goal "every design
+within 1% of the lowest cost". Only part of the space may be run (`allowed`).
 """),
     code("""
 from abbot import NearMinimum, SearchSpace
 
-cav_spec = ProblemSpec(
+cont_spec = ProblemSpec(
     domain=[
-        ContinuousDomain(name="itm_roc", lower=-4000.0, upper=-1500.0),
-        ContinuousDomain(name="etm_roc", lower=1700.0, upper=4200.0),
+        ContinuousDomain(name="x1", lower=0.0, upper=1.0),
+        ContinuousDomain(name="x2", lower=0.0, upper=1.0),
     ],
-    outputs=[OutputSpec(name=n, direction="OBSERVE") for n in ("log_P0", "log_tol_itm", "log_tol_etm")],
+    outputs=[OutputSpec(name="y1", direction="OBSERVE"), OutputSpec(name="y2", direction="OBSERVE")],
 )
-LO, HI = cav_spec.bounds_tensor()
 
-def unit(X):
-    return (X - LO) / (HI - LO)
+def outputs(X):                     # stands in for your experiment
+    x1, x2 = X[:, 0], X[:, 1]
+    return torch.stack([(x1 - 0.6) ** 2 + 0.3 * x2, (x2 - 0.4) ** 2 + 0.1 * torch.sin(5 * x1)], -1)
 
-def stable(X):                      # (N, 2) designs in their own units -> (N,) True where safe
-    u = unit(X)
-    return (((u[:, 0] - 0.5) / 0.42) ** 2 + ((u[:, 1] - 0.5) / 0.5) ** 2 <= 1) & (u[:, 1] >= 0.9 * (u[:, 0] - 0.55) ** 2 + 0.1)
-
-def simulate(X):                    # stands in for the real simulation
-    a, b = unit(X).unbind(-1)
-    return torch.stack([
-        1.5 - 4 * ((a - 0.62) ** 2 + 0.5 * (b - 0.35) ** 2),
-        -1.0 + 30 * (a - 0.70) ** 2 + 0.4 * torch.cos(5 * b),
-        -1.2 + 30 * (b - 0.44) ** 2 + 0.5 * a * b,
-    ], -1)
-
-class Cavity:
+class Simulation:
     @staticmethod
     def run(design):
-        X = torch.tensor([[design["itm_roc"], design["etm_roc"]]], dtype=torch.double)
-        return simulate(X)[0].tolist()
+        X = torch.tensor([[design["x1"], design["x2"]]], dtype=torch.double)
+        return outputs(X)[0].tolist()
 
-def cost(Y):                        # (N, 3) outputs, in their own units -> (N,)
-    return torch.exp(-Y[:, 0]) + torch.exp(Y[:, 1]) + torch.exp(Y[:, 2])
+def cost(Y):                        # (N, 2) outputs -> (N,)
+    return Y[:, 0] + Y[:, 1]
+
+def allowed(X):                     # (N, 2) designs -> (N,) True where a design may be run
+    return X[:, 0] + X[:, 1] <= 1.2
 """),
     md("""
-`NearMinimum(cost, rel_tol=0.01)` is the goal "every design within 1% of the
-lowest cost". `region=stable` keeps every proposal, every design the goal returns
-and the starting runs inside the safe band. With an ensemble, SwitchBAX is the
-strategy to start with: in our tests InfoBAX alone chased the members'
+`region=allowed` keeps every proposal, every design the goal returns and the
+starting runs inside the allowed part. With an ensemble, SwitchBAX is the
+strategy to start with: on its own, InfoBAX tends to chase the members'
 disagreement far from the data.
 """),
     code("""
 torch.manual_seed(0)
-policy = BAXPolicy(NearMinimum(cost, rel_tol=0.01), "SwitchBAX", propose="continuous", region=stable)
-model = NetEnsembleConstructor(make_net, bounds=cav_spec.bounds_tensor())
-cavity = Campaign(cav_spec, policy, model)
+policy = BAXPolicy(NearMinimum(cost, rel_tol=0.01), "SwitchBAX", propose="continuous", region=allowed)
+model = NetEnsembleConstructor(make_net, bounds=cont_spec.bounds_tensor())
+cont = Campaign(cont_spec, policy, model)
 for _ in range(20):
-    cavity.step(Cavity)
-runs = cavity.history.designs.double()
-print(len(runs), "runs, all stable:", bool(stable(runs).all()))
-print(f"lowest measured cost: {float(cost(simulate(runs)).min()):.3f}")
+    cont.step(Simulation)
+runs = cont.history.designs.double()
+print(len(runs), "runs, all allowed:", bool(allowed(runs).all()))
 """),
     md("""
-**The recommendation.** Rather than the best grid point of the predicted cost,
-minimize the predicted cost over the space. `SearchSpace` is the space with the
-region: it draws designs inside it and minimizes a function from several starts,
-keeping the result inside.
+**The recommendation.** Minimize the predicted cost over the space, rather than
+taking the best grid point. `SearchSpace` is the space with the region: it draws
+designs inside it (`sample`) and minimizes a function from several starts
+(`minimize`), keeping the result inside.
 """),
     code("""
-space = SearchSpace(cav_spec, region=stable)
-mean = cavity.current_model()
+space = SearchSpace(cont_spec, region=allowed)
+fitted = cont.current_model()
 
 def predicted_cost(X):
-    return cost(cav_spec.to_raw(mean.posterior(X).mean.reshape(len(X), -1)))
+    return cost(cont_spec.to_raw(fitted.posterior(X).mean.reshape(len(X), -1)))
 
 X, values = space.minimize(predicted_cost)
-best = X[0]
-print("recommended:", [round(v) for v in best.tolist()])
-print(f"predicted cost {float(values[0]):.3f}, true cost {float(cost(simulate(best[None])).item()):.3f}")
-
-# For reference, the true optimum, by brute force on a fine grid:
-g = torch.linspace(0, 1, 400, dtype=torch.double)
-fine = LO + torch.cartesian_prod(g, g) * (HI - LO)
-fine = fine[stable(fine)]
-print(f"true optimum cost: {float(cost(simulate(fine)).min()):.3f}")
+print("recommended:", [round(v, 3) for v in X[0].tolist()], f"predicted cost {float(values[0]):.3f}")
 """),
     md("""
 **Your own algorithm.** `AlgorithmGoal(fn)` runs any algorithm on each sample:
-`fn(f, space)` gets the sample as a function (`(N, 2)` designs to `(N, 3)` outputs,
-in their own units) and the `SearchSpace`, and returns the designs it finds. For
-example, a contour tracer, or the near-minimum search written out by hand:
+`fn(f, space)` gets the sample as a function (`(N, d)` designs to `(N, outputs)`)
+and the `SearchSpace`, and returns the designs it finds. The near-minimum search,
+written out by hand:
 
 ```python
 from abbot import AlgorithmGoal
@@ -1023,10 +1002,10 @@ from abbot import AlgorithmGoal
 def near_minimum(f, space):
     X, values = space.minimize(lambda X: cost(f(X)))          # minima from several starts
     drawn = space.sample(1000, seed=0)
-    c = cost(f(drawn))
-    return torch.cat([X[:1], drawn[c <= values[0] + 0.01 * values[0].abs()]])
+    close = cost(f(drawn)) <= values[0] + 0.01 * values[0].abs()
+    return torch.cat([X[:1], drawn[close]])
 
-policy = BAXPolicy(AlgorithmGoal(near_minimum), "SwitchBAX", propose="continuous", region=stable)
+policy = BAXPolicy(AlgorithmGoal(near_minimum), "SwitchBAX", propose="continuous", region=allowed)
 ```
 
 Not yet supported with `propose="continuous"`: inputs that aren't continuous,
