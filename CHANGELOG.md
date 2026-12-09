@@ -8,9 +8,9 @@
   `fn(f, space) -> designs`, and return designs anywhere in the space. InfoBAX and
   US search the whole space for their proposal; MeanBAX, SwitchBAX and PS-BAX
   propose from what the goal returns, keeping `min_spacing` from the runs.
-  `NearMinimum(cost, rel_tol=)` is the designs within a tolerance of a cost's
-  minimum, on a grid or a function. `SearchSpace` gives your algorithm draws and a
-  multistart minimizer inside the space.
+  `NearMinimum(value, rel_tol=)` is the designs within a tolerance of the minimum
+  of a function of the outputs, on a grid or a function. `SearchSpace` gives your
+  algorithm draws and a multistart minimizer inside the space.
 - **`BAXPolicy(region=fn)`:** a known region (a stability map, say) that every
   proposal, starting run and random draw stays inside, on the grid or off it.
 - **A goal with no `identify_subspace` stops the campaign with a clear `TypeError`**

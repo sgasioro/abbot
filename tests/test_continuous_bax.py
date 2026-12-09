@@ -46,7 +46,7 @@ def _truth(X):
     return torch.stack([y, z], -1)
 
 
-def _cost(Y):
+def _value(Y):
     return Y[:, 0]
 
 
@@ -209,7 +209,7 @@ def test_near_minimum_on_a_grid():
 def test_near_minimum_on_a_function_finds_the_minimum_in_the_space():
     spec = _spec()
     space = SearchSpace(spec)
-    X = NearMinimum(_cost, rel_tol=0.0, n_samples=300).execute(_truth, space)
+    X = NearMinimum(_value, rel_tol=0.0, n_samples=300).execute(_truth, space)
     assert len(X) >= 1 and space.contains(X).all()
     assert torch.allclose(_unit(X[:1]), torch.tensor([[0.3, 0.6]], dtype=torch.double), atol=1e-3)
 
@@ -257,7 +257,7 @@ def test_every_strategy_proposes_in_the_region(strategy):
     h = _history(spec, 10, region=_disc)
     model = _model(spec, h)
     policy = BAXPolicy(
-        NearMinimum(_cost, 0.01, n_samples=200), strategy, propose="continuous", region=_disc,
+        NearMinimum(_value, 0.01, n_samples=200), strategy, propose="continuous", region=_disc,
         n_candidates=200, n_posterior_samples=4,
     )
     X = policy.suggest(h, spec, model, n=2)
@@ -273,7 +273,7 @@ def test_infobax_proposals_are_off_the_grid():
     spec = _spec()
     h = _history(spec, 10)
     model = _model(spec, h)
-    goal = NearMinimum(_cost, 0.01, n_samples=200)
+    goal = NearMinimum(_value, 0.01, n_samples=200)
     policy = BAXPolicy(goal, "InfoBAX", propose="continuous", n_candidates=200, n_posterior_samples=6)
     X = policy.suggest(h, spec, model)
     assert _off_grid(policy, spec, X).all()
@@ -293,7 +293,7 @@ def test_infobax_with_an_ensemble():
     h = _history(spec, 12)
     model = NetEnsembleConstructor(_small_net, n_members=3, bounds=spec.bounds_tensor(), epochs=80,
                                    refit_epochs=20, seed=0).build(h.designs.double(), h.outputs.double())
-    policy = BAXPolicy(NearMinimum(_cost, 0.01, n_samples=200), "InfoBAX", propose="continuous",
+    policy = BAXPolicy(NearMinimum(_value, 0.01, n_samples=200), "InfoBAX", propose="continuous",
                        region=_disc, n_candidates=200, n_posterior_samples=3)
     X = policy.suggest(h, spec, model)
     assert SearchSpace(spec, _disc).contains(X).all()
@@ -310,9 +310,9 @@ def test_a_deep_kernel_has_no_function_samples_yet():
     model = DeepKernelConstructor(_small_net, n_features=2, bounds=spec.bounds_tensor(), epochs=20,
                                   seed=0).build(h.designs.double(), h.outputs.double())
     with pytest.raises(NotImplementedError, match="deep-kernel"):
-        BAXPolicy(NearMinimum(_cost), "PSBAX", propose="continuous", n_candidates=100).suggest(h, spec, model)
+        BAXPolicy(NearMinimum(_value), "PSBAX", propose="continuous", n_candidates=100).suggest(h, spec, model)
     # MeanBAX needs only the mean.
-    X = BAXPolicy(NearMinimum(_cost, n_samples=100), "MeanBAX", propose="continuous",
+    X = BAXPolicy(NearMinimum(_value, n_samples=100), "MeanBAX", propose="continuous",
                   n_candidates=100).suggest(h, spec, model)
     assert X.shape == (1, 2)
 
@@ -355,7 +355,7 @@ def test_meanbax_keeps_its_distance_from_runs_then_switches():
     spec = _spec()
     h = _history(spec, 12)
     model = _model(spec, h)
-    goal = NearMinimum(_cost, 0.0, n_samples=200)  # the argmin alone
+    goal = NearMinimum(_value, 0.0, n_samples=200)  # the argmin alone
     meanbax = BAXPolicy(goal, "MeanBAX", propose="continuous", n_candidates=200)
     x = meanbax.suggest(h, spec, model)
     assert not meanbax.switched
@@ -378,7 +378,7 @@ def test_fixed_inputs_and_travel_limits_are_kept():
     spec = _spec()
     h = _history(spec, 10)
     model = _model(spec, h)
-    policy = BAXPolicy(NearMinimum(_cost, 0.01, n_samples=200), "InfoBAX", propose="continuous",
+    policy = BAXPolicy(NearMinimum(_value, 0.01, n_samples=200), "InfoBAX", propose="continuous",
                        n_candidates=200, n_posterior_samples=3)
     X = policy.suggest(h, spec, model, fixed={"b": 150.0})
     assert float(X[0, 1]) == pytest.approx(150.0)
@@ -408,7 +408,7 @@ def test_a_single_network_explores_by_distance():
     )
     # min_spacing wider than the space: every design the goal returns is "taken", so
     # MeanBAX explores, and with no uncertainty that's the design farthest from the runs.
-    policy = BAXPolicy(NearMinimum(_cost, 0.0, n_samples=200), "MeanBAX", propose="continuous",
+    policy = BAXPolicy(NearMinimum(_value, 0.0, n_samples=200), "MeanBAX", propose="continuous",
                        n_candidates=200, min_spacing=2.0)
     x = policy.suggest(h, spec, model)
     assert policy.switched and policy._no_spread
@@ -431,7 +431,7 @@ class _Exp:
 def test_a_campaign_seeds_and_proposes_inside_the_region():
     torch.manual_seed(0)
     spec = _spec()
-    policy = BAXPolicy(NearMinimum(_cost, 0.01, n_samples=200), "InfoBAX", propose="continuous",
+    policy = BAXPolicy(NearMinimum(_value, 0.01, n_samples=200), "InfoBAX", propose="continuous",
                        region=_disc, n_candidates=200, n_posterior_samples=3)
     campaign = Campaign(spec, policy)
     for _ in range(8):
@@ -446,7 +446,7 @@ def test_a_campaign_seeds_and_proposes_inside_the_region():
 def test_a_grid_policy_with_a_region_proposes_inside_it():
     torch.manual_seed(0)
     spec = _spec()
-    policy = BAXPolicy(NearMinimum(_cost, 0.01), "MeanBAX", region=_disc, n_candidates=200)
+    policy = BAXPolicy(NearMinimum(_value, 0.01), "MeanBAX", region=_disc, n_candidates=200)
     assert _disc(policy.candidate_grid(spec)).all()
     campaign = Campaign(spec, policy)
     for _ in range(7):

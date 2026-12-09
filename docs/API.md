@@ -1304,33 +1304,45 @@ neither is limited to a grid:
 ```python
 from abbot import BAXPolicy, NearMinimum
 
-def cost(Y):  # raw outputs (n, 2) -> n values
+def value(Y):  # raw outputs (n, 2) -> n numbers
     return Y[:, 0] + Y[:, 1]
 
 def allowed(X):  # (n, 2) designs -> n booleans, True where a design may be run
     return X[:, 0] + X[:, 1] <= 1.2
 
-policy = BAXPolicy(NearMinimum(cost, rel_tol=0.01), "SwitchBAX",
+policy = BAXPolicy(NearMinimum(value, rel_tol=0.01), "SwitchBAX",
                    propose="continuous", region=allowed)
 ```
 
-- **`NearMinimum(cost, rel_tol=0.01)`** is the designs whose `cost` (a function of
-  the raw outputs) is within `rel_tol` of its minimum. On a grid it selects grid
-  designs, as a `FunctionGoal` would. On a function it minimizes the cost from the
+- **`NearMinimum(value, rel_tol=0.01)`** is the designs whose `value` (a function
+  of the raw outputs) is within `rel_tol` of its minimum. On a grid it selects grid
+  designs, as a `FunctionGoal` would. On a function it minimizes `value` from the
   best `n_starts` of `n_samples` designs and returns the minima within the
   tolerance, with the drawn designs within it.
-- **Your own algorithm.** `AlgorithmGoal(fn)` with `fn(f, space)`:
-  - `f(X)` takes an `(n, d)` tensor of designs and returns the `(n, m)` outputs of
-    one sample, raw units, columns in `spec.outputs` order. It can be
-    differentiated.
-  - `space` is a `SearchSpace`. `space.sample(n)` draws designs inside it;
-    `space.minimize(g)` minimizes a function of the design from several starts
-    and returns `(X, values)`, best first; `space.contains(X)` checks designs.
-  - Return a `(k, d)` tensor or array of designs. What the goal returns on each
-    sample is what InfoBAX learns about, so return the designs that make up the
-    answer (a set of near-best designs, points along a boundary), not one summary.
+- **Your own algorithm.** Write it as `fn(f, space)`, as if `f` were your
+  experiment: `f(X)` gives the outputs at designs `X`, and `fn` returns the designs
+  your algorithm finds. Wrap it as `AlgorithmGoal(fn)`. abbot runs it once per
+  posterior sample, passing that sample as `f`.
+
+  ```python
+  def near_best(f, space):
+      X, v = space.minimize(lambda X: value(f(X)))   # the lowest value, from several starts
+      return X[v <= v[0] + 0.01 * v[0].abs()]       # every start that ended within 1%
+
+  policy = BAXPolicy(AlgorithmGoal(near_best), "SwitchBAX", propose="continuous")
+  ```
+
+  - `f(X)`: `(n, d)` designs in, `(n, m)` outputs out, in raw units with columns
+    in `spec.outputs` order. You can differentiate through it.
+  - `space` keeps your algorithm in bounds: `space.sample(n)` draws designs and
+    `space.minimize(g)` minimizes a function of the design (returning
+    `(X, values)`, best first), both inside the ranges and the `region`.
+    `space.contains(X)` checks designs.
+  - Return the whole answer, a `(k, d)` tensor or array: every near-best design,
+    or points along a boundary, not one summary point. That set is what InfoBAX
+    learns about.
   - With output constraints, designs predicted to break them are dropped from what
-    the goal returns. The algorithm itself sees every design.
+    you return. Your algorithm itself sees every design.
 - **`region=`, a known region.** A function of an `(n, d)` tensor of designs
   returning `n` booleans (a tensor, array or list), True where a design may be
   run: a stability map, a reachable set, anything cheap to compute. Every

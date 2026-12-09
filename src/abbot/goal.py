@@ -237,23 +237,24 @@ class TopK:
 
 
 class AlgorithmGoal:
-    """A goal given as an algorithm that runs on a function (continuous BAX,
-    experimental): ``fn(f, space) -> designs``.
+    """Your own algorithm as a goal (continuous BAX, experimental).
 
-    ``f`` maps an ``(n, d)`` tensor of designs to the ``(n, m)`` outputs of one
-    posterior sample (raw units, columns in ``spec.outputs`` order); it can be
-    evaluated anywhere and differentiated. ``space`` is the
-    :class:`abbot.search.SearchSpace`: ``space.sample(n)`` draws designs and
-    ``space.minimize(g)`` minimizes a function of the design, both inside the spec's
-    ranges and the policy's ``region``. ``fn`` returns the designs it finds, a
-    ``(k, d)`` tensor (or array), which can be anywhere in the space.
+    Write ``fn(f, space)`` as if ``f`` were your experiment: ``f(X)`` returns the
+    outputs at designs ``X`` (``(n, d)`` in, ``(n, m)`` out, raw units, columns in
+    ``spec.outputs`` order). ``fn`` returns the designs your algorithm finds, a
+    ``(k, d)`` tensor or array. abbot calls ``fn`` once per posterior sample, with
+    that sample as ``f``.
 
-    Use it with ``BAXPolicy(..., propose="continuous")``. For example, the near-best
-    designs of a cost of the outputs (what :class:`NearMinimum` does)::
+    ``space`` (a :class:`abbot.search.SearchSpace`) helps you stay in bounds:
+    ``space.sample(n)`` draws designs and ``space.minimize(g)`` minimizes a function
+    of the design, both inside the spec's ranges and the policy's ``region``.
+
+    Use it with ``BAXPolicy(..., propose="continuous")``. For example, the designs
+    within 1% of the lowest ``value`` (what :class:`NearMinimum` does)::
 
         def near_best(f, space):
-            X, value = space.minimize(lambda X: cost(f(X)))
-            return X[value <= value[0] + 0.01 * value[0].abs()]
+            X, v = space.minimize(lambda X: value(f(X)))
+            return X[v <= v[0] + 0.01 * v[0].abs()]
     """
 
     def __init__(self, fn) -> None:
@@ -265,21 +266,21 @@ class AlgorithmGoal:
 
 
 class NearMinimum:
-    """The designs whose ``cost`` is within ``rel_tol`` of its minimum.
+    """The designs whose ``value`` is within ``rel_tol`` of its minimum.
 
-    ``cost`` maps raw outputs ``(n, m)`` (columns in ``spec.outputs`` order) to ``n``
-    values. On a grid it selects the grid designs with ``cost <= min + rel_tol *
-    |min|``. With ``propose="continuous"`` it minimizes the cost on each posterior
-    sample from the ``n_starts`` best of ``n_samples`` designs and returns the local
-    minima within the tolerance, with the drawn designs within it.
+    ``value`` maps raw outputs ``(n, m)`` (columns in ``spec.outputs`` order) to
+    ``n`` numbers. On a grid it selects the grid designs with ``value <= min +
+    rel_tol * |min|``. With ``propose="continuous"`` it minimizes ``value`` on each
+    posterior sample from the ``n_starts`` best of ``n_samples`` designs and returns
+    the local minima within the tolerance, with the drawn designs within it.
     """
 
     def __init__(
-        self, cost, rel_tol: float = 0.01, *, n_starts: int = 10, n_samples: int = 1000
+        self, value, rel_tol: float = 0.01, *, n_starts: int = 10, n_samples: int = 1000
     ) -> None:
         if rel_tol < 0:
             raise ValueError(f"rel_tol must be >= 0, got {rel_tol}")
-        self.cost = cost
+        self.value = value
         self.rel_tol = rel_tol
         self.n_starts = n_starts
         self.n_samples = n_samples
@@ -287,13 +288,13 @@ class NearMinimum:
     def _within(self, c: torch.Tensor, best: torch.Tensor) -> torch.Tensor:
         return c <= best + self.rel_tol * best.abs()
 
-    def _cost(self, Y: torch.Tensor) -> torch.Tensor:
-        return torch.as_tensor(self.cost(Y)).reshape(-1)
+    def _value(self, Y: torch.Tensor) -> torch.Tensor:
+        return torch.as_tensor(self.value(Y)).reshape(-1)
 
     def identify_subspace(
         self, f: torch.Tensor, X: torch.Tensor | None = None
     ) -> list[int]:
-        c = self._cost(f.reshape(f.shape[0], -1)).nan_to_num(float("inf"))
+        c = self._value(f.reshape(f.shape[0], -1)).nan_to_num(float("inf"))
         if not len(c) or not torch.isfinite(c.min()):
             return []
         return self._within(c, c.min()).nonzero(as_tuple=True)[0].tolist()
@@ -301,9 +302,9 @@ class NearMinimum:
     def execute(self, f, space) -> torch.Tensor:
         drawn = space.sample(self.n_samples, seed=0)  # the same draw for every sample
         with torch.no_grad():
-            c_drawn = self._cost(f(drawn)).double().nan_to_num(float("inf"))
+            c_drawn = self._value(f(drawn)).double().nan_to_num(float("inf"))
         X, c = space.minimize(
-            lambda X: self._cost(f(X)), starts=drawn, n_starts=self.n_starts
+            lambda X: self._value(f(X)), starts=drawn, n_starts=self.n_starts
         )
         best = torch.minimum(c.min(), c_drawn.min())
         if not torch.isfinite(best):

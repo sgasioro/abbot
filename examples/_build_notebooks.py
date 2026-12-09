@@ -928,8 +928,9 @@ So far the goal has picked from a grid of candidates. With `propose="continuous"
 the designs can land anywhere: each ensemble member is a function, the goal runs
 on it directly, and proposals are searched over the whole space.
 
-The example: two outputs, a cost that combines them, and the goal "every design
-within 1% of the lowest cost". Only part of the space may be run (`allowed`).
+The example: two outputs, a `value` that combines them, and the goal "every
+design within 1% of the lowest value". Only part of the space may be run
+(`allowed`).
 """),
     code("""
 from abbot import NearMinimum, SearchSpace
@@ -952,7 +953,7 @@ class Simulation:
         X = torch.tensor([[design["x1"], design["x2"]]], dtype=torch.double)
         return outputs(X)[0].tolist()
 
-def cost(Y):                        # (N, 2) outputs -> (N,)
+def value(Y):                       # (N, 2) outputs -> (N,)
     return Y[:, 0] + Y[:, 1]
 
 def allowed(X):                     # (N, 2) designs -> (N,) True where a design may be run
@@ -966,7 +967,7 @@ disagreement far from the data.
 """),
     code("""
 torch.manual_seed(0)
-policy = BAXPolicy(NearMinimum(cost, rel_tol=0.01), "SwitchBAX", propose="continuous", region=allowed)
+policy = BAXPolicy(NearMinimum(value, rel_tol=0.01), "SwitchBAX", propose="continuous", region=allowed)
 model = NetEnsembleConstructor(make_net, bounds=cont_spec.bounds_tensor())
 cont = Campaign(cont_spec, policy, model)
 for _ in range(20):
@@ -975,7 +976,7 @@ runs = cont.history.designs.double()
 print(len(runs), "runs, all allowed:", bool(allowed(runs).all()))
 """),
     md("""
-**The recommendation.** Minimize the predicted cost over the space, rather than
+**The recommendation.** Minimize the predicted value over the space, rather than
 taking the best grid point. `SearchSpace` is the space with the region: it draws
 designs inside it (`sample`) and minimizes a function from several starts
 (`minimize`), keeping the result inside.
@@ -984,29 +985,32 @@ designs inside it (`sample`) and minimizes a function from several starts
 space = SearchSpace(cont_spec, region=allowed)
 fitted = cont.current_model()
 
-def predicted_cost(X):
-    return cost(cont_spec.to_raw(fitted.posterior(X).mean.reshape(len(X), -1)))
+def predicted_value(X):
+    return value(cont_spec.to_raw(fitted.posterior(X).mean.reshape(len(X), -1)))
 
-X, values = space.minimize(predicted_cost)
-print("recommended:", [round(v, 3) for v in X[0].tolist()], f"predicted cost {float(values[0]):.3f}")
+X, values = space.minimize(predicted_value)
+print("recommended:", [round(v, 3) for v in X[0].tolist()], f"predicted value {float(values[0]):.3f}")
 """),
     md("""
-**Your own algorithm.** `AlgorithmGoal(fn)` runs any algorithm on each sample:
-`fn(f, space)` gets the sample as a function (`(N, d)` designs to `(N, outputs)`)
-and the `SearchSpace`, and returns the designs it finds. The near-minimum search,
-written out by hand:
+**Your own algorithm.** Write it as a function `fn(f, space)`, as if `f` were
+your experiment: `f(X)` gives the outputs at designs `X`, and `fn` returns the
+designs your algorithm finds. Wrap it in `AlgorithmGoal`, and abbot runs it on
+each posterior sample in turn, passing that sample as `f`. `space` helps you stay
+in bounds: `space.minimize(g)` and `space.sample(n)` stay inside the ranges and
+the region.
 
 ```python
 from abbot import AlgorithmGoal
 
-def near_minimum(f, space):
-    X, values = space.minimize(lambda X: cost(f(X)))          # minima from several starts
-    drawn = space.sample(1000, seed=0)
-    close = cost(f(drawn)) <= values[0] + 0.01 * values[0].abs()
-    return torch.cat([X[:1], drawn[close]])
+def near_best(f, space):
+    X, v = space.minimize(lambda X: value(f(X)))     # the lowest value, from several starts
+    return X[v <= v[0] + 0.01 * v[0].abs()]          # every start that ended within 1%
 
-policy = BAXPolicy(AlgorithmGoal(near_minimum), "SwitchBAX", propose="continuous", region=allowed)
+policy = BAXPolicy(AlgorithmGoal(near_best), "SwitchBAX", propose="continuous", region=allowed)
 ```
+
+Return the whole answer (every near-best design, points along a boundary), not
+one summary point: that set is what the policy learns about.
 
 Not yet supported with `propose="continuous"`: inputs that aren't continuous,
 sources, and the deep kernel's samples (use an ensemble, MC dropout or a GP).
